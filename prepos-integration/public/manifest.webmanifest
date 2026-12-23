@@ -1,0 +1,11 @@
+{
+  "name": "PrepOS",
+  "short_name": "PrepOS",
+  "description": "Offline-first study companion for WBBSE Madhyamik.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f8fc",
+  "theme_color": "#f7f8fc",
+  "orientation": "portrait",
+  "icons": []
+}
