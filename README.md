@@ -1,17 +1,22 @@
 # PrepOS — Offline AI Study Companion
 
 PrepOS is an offline-first study workspace for **WBBSE Class 10 (Madhyamik 2027)** students.
-It brings two things into one installable app:
+It opens in a **simple helper** built around an offline AI day planner, and keeps the detailed workspace one tap away:
 
-- **Madhyamik Focus** — a day-by-day study planner built around a detailed weekly routine, the exam routine, a focus timer with alarm sounds, progress analytics and an exam checklist.
-- **PrepOS workspace** — an adaptive planner, a local Gemma tutor, MCQ/written practice and mock tests, spaced revision and progress insights, plus a notes/flashcards library (the "PRO" tools).
+- **Simple UI (default)** — four tabs: **Today** (a planner box that turns “busy 4–6 today” or “Physics exam next Friday” into a schedule, today’s blocks, exams), **Plan** (next seven days, exams and busy times), **Study** (auto quizzes, mock tests, tutor with photo questions), **You** (profile, study hours, AI model, backup).
+- **Offline day planner** — understands free text with built-in rules (works with no model and no network) and is refined by the on-device Gemma model when one is loaded. Busy times are cut out of your study windows, exams add a countdown and a study plan, and study blocks carry an automatic quiz.
+- **Detailed workspace** (opened from You → Open the detailed workspace) — **Madhyamik Focus** (weekly routine, exam routine, focus timer, progress, board updates) and the full **PrepOS workspace** (adaptive planner, AI Tutor, practice and mock tests, spaced revision, PRO notes/flashcards).
 
-Everything is stored on the device (IndexedDB with a localStorage fallback) and the app works without a network connection. The AI tutor runs on-device through LiteRT-LM on Android — there is no cloud AI fallback.
+Everything is stored on the device (IndexedDB with a localStorage fallback) and the app works without a network connection. AI features run on-device through LiteRT-LM on Android using **Gemma 4 E2B-IT** (a Gemma 4 model that accepts text and image input) — there is no cloud AI fallback.
 
 ## Features
 
 | Area | What it does |
 | --- | --- |
+| Simple · Today | One box to tell the planner about your day (“Busy 4–6 pm today”, “History exam in 3 days”, “plan tomorrow”); today’s blocks with check-off and a quiz attached; exam countdown. |
+| Simple · Plan | Next seven days preview, add/remove exams and busy times, rebuild the week. |
+| Simple · Study | Quick quizzes per subject, mock tests from your exam list, offline tutor chat with image attach (Gemma 4 E2B-IT). |
+| Simple · You | Name, class, exam date, language; study windows; Gemma model import/load; backup export/import; switch to the detailed workspace. |
 | Overview | Today's plan, weekly focus time, exam countdown, quick actions. |
 | Study Planner | Detailed weekly routine, calendar week/month view, add or tick off study tasks. |
 | Exam Routine | WBBSE Madhyamik 2027 exam dates with a per-subject checklist. |
@@ -54,12 +59,15 @@ npm run android:apk    # sync + ./gradlew assembleDebug
 - Debug APK: `android/app/build/outputs/apk/debug/app-debug.apk`
 - The GitHub Actions workflow `.github/workflows/android-apk.yml` runs typecheck, build, Capacitor sync and `assembleDebug` on every push to `main` and uploads the APK as an artifact.
 - `litertlm-android` is pinned to **0.19.1** because that release still targets Java 21 bytecode; newer releases need a newer JDK than the current AGP 8.13 toolchain.
-- The web build runs fine without the native bridge. The AI Tutor, notes and flashcard generation need an imported `.litertlm` model on an Android device (Settings → Gemma runtime).
+- The web build runs fine without the native bridge. The offline planner, schedule, progress and backup work without any model; the AI Tutor, photo questions, auto quizzes and model-refined planning need an imported `.litertlm` model on an Android device (You → AI model, or Settings → Gemma runtime). Gemma 4 E2B-IT (`gemma-4-E2B-it.litertlm`) is the recommended model because it accepts image input; the plugin initialises a CPU vision backend for it.
+- The simple UI is the default entry. `localStorage.prepos-ui-mode = "classic"`, or the “Simple mode” button in the detailed workspace sidebar, switches between them.
 
 ## Project layout
 
 ```
 src/
+  main.tsx                Entry: SimpleRoot picks the simple UI or the detailed workspace
+  simple/                 Simple UI (SimpleApp.tsx, simple.css), offline planner engine (plannerAI.ts), SimpleRoot.tsx
   App.tsx                 Host app (Madhyamik Focus pages + PrepOS route)
   data/studySystem.ts     Weekly routine, exam routine, phases, checklists
   components/             PlanTimeTracker (calendar/planner pieces)
@@ -93,4 +101,5 @@ public/                   Manifest, icons, sounds, service worker
 - On-device Gemma inference is Android-only and depends on a compatible `.litertlm` model file supplied by the user. Web preview shows "AI not connected" — the planner, practice history, notes and progress work without it.
 - Alarm reliability depends on Android battery-optimisation and exact-alarm permissions; the settings page links to the relevant prompts.
 - Generated questions are practice material, not verified official WBBSE questions, unless they come from a source you paste in.
+- The offline planner uses deterministic rules for common phrasings (times, “tomorrow”, weekdays, “next week”, “in N days”, month dates, subject names); unusual phrasing is handled better with the local model loaded.
 - The starter subjects, chapters and study windows are editable examples, not an official syllabus.

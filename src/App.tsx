@@ -651,7 +651,7 @@ function TaskItemRow({
   );
 }
 
-export default function App() {
+export default function App({ onOpenSimple }: { onOpenSimple?: () => void } = {}) {
   const initialLoadRef = useRef<ReturnType<typeof loadInitialAppState> | null>(null);
   if (initialLoadRef.current === null) {
     initialLoadRef.current = loadInitialAppState();
@@ -2063,6 +2063,15 @@ export default function App() {
         <div className="side-bottom">
           <div className="nav-label">System</div>
           <nav className="nav">
+            {onOpenSimple && (
+              <button
+                type="button"
+                className="nav-btn"
+                onClick={() => onOpenSimple()}
+              >
+                <span className="nav-ico">✧</span>Simple mode
+              </button>
+            )}
             <button
               type="button"
               className={`nav-btn ${activePage === 'updates' ? 'active' : ''}`}

@@ -36,7 +36,7 @@ function eligibleWindows(windows: StudyWindow[], date: Date): StudyWindow[] {
   return merged.map(({ id, start, end, label, days }) => ({ id, start, end, label, days }));
 }
 
-function chapterFor(subject: Subject, now = new Date()): Chapter | undefined {
+export function chapterFor(subject: Subject, now = new Date()): Chapter | undefined {
   const open = subject.chapters.filter((chapter) => chapter.status !== 'completed');
   return open.sort((a, b) => {
     const dueA = a.status === 'revision-due' || (a.revisionDueAt && new Date(a.revisionDueAt) <= now) ? -100 : 0;

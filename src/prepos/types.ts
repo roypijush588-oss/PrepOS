@@ -61,7 +61,25 @@ export interface PlannedTask {
   durationMinutes: number;
   kind: 'learn' | 'practice' | 'revision' | 'mock';
   completed: boolean;
-  source?: 'planner' | 'manual' | 'revision' | 'mock';
+  source?: 'planner' | 'manual' | 'revision' | 'mock' | 'ai';
+  autoQuiz?: boolean;
+  note?: string;
+}
+
+export interface BusyBlock {
+  id: string;
+  title: string;
+  date: string | null; // YYYY-MM-DD for a one-off; null for a weekly pattern
+  weekdays?: number[]; // 0 Sunday .. 6 Saturday, used when date is null
+  start: string;
+  end: string;
+}
+
+export interface ExamEvent {
+  id: string;
+  subjectId: string; // '' means any subject / general exam
+  title: string;
+  date: string; // YYYY-MM-DD
 }
 
 export interface StudyLog {
@@ -213,4 +231,6 @@ export interface AppState {
   activeQuizId?: string;
   activeQuizDraft?: QuizDraft;
   onboardingComplete: boolean;
+  busyBlocks: BusyBlock[];
+  examEvents: ExamEvent[];
 }

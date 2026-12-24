@@ -186,6 +186,7 @@ class GemmaRuntimePlugin : Plugin() {
                     EngineConfig(
                         modelPath = modelFile.absolutePath,
                         backend = Backend.CPU(),
+                        visionBackend = Backend.CPU(),
                         cacheDir = context.cacheDir.absolutePath
                     )
                 )
@@ -247,11 +248,13 @@ class GemmaRuntimePlugin : Plugin() {
         val systemInstruction = call.getString("systemInstruction")?.trim().orEmpty()
         val requestedMaxTokens = call.getInt("maxTokens") ?: 700
         val safeMaxTokens = requestedMaxTokens.coerceIn(64, 2400)
+        val imageBase64 = call.getString("imageBase64")?.trim().orEmpty()
         if (prompt.isBlank()) {
             call.reject("prompt is required.")
             return
         }
         worker.execute {
+            var tempImage: File? = null
             try {
                 val activeConversation = conversation
                 if (activeConversation == null) {
@@ -266,10 +269,22 @@ class GemmaRuntimePlugin : Plugin() {
                     }
                     append(prompt)
                 }
-                val response = activeConversation.sendMessage(
-                    text = fullPrompt,
-                    maxOutputToken = safeMaxTokens
-                )
+                val response = if (imageBase64.isNotBlank()) {
+                    // Multimodal turn: Gemma 4 E2B-IT accepts an image together with the text prompt.
+                    val imageFile = saveBase64Image(imageBase64)
+                    tempImage = imageFile
+                    activeConversation.sendMessage(
+                        Contents.of(
+                            Content.ImageFile(imageFile.absolutePath),
+                            Content.Text(fullPrompt)
+                        )
+                    )
+                } else {
+                    activeConversation.sendMessage(
+                        text = fullPrompt,
+                        maxOutputToken = safeMaxTokens
+                    )
+                }
                 val responseText = response.contents.contents
                     .filterIsInstance<Content.Text>()
                     .joinToString(separator = "") { it.text }
@@ -277,8 +292,19 @@ class GemmaRuntimePlugin : Plugin() {
                 call.resolve(JSObject().put("text", responseText))
             } catch (error: Throwable) {
                 call.reject(error.message ?: "Local generation failed.", error)
+            } finally {
+                try { tempImage?.delete() } catch (_: Throwable) { }
             }
         }
+    }
+
+    private fun saveBase64Image(imageBase64: String): File {
+        val cleaned = imageBase64.substringAfter("base64,", imageBase64).replace("\\s".toRegex(), "")
+        val extension = if (imageBase64.startsWith("data:image/png", ignoreCase = true)) "png" else "jpg"
+        val bytes = android.util.Base64.decode(cleaned, android.util.Base64.DEFAULT)
+        val imageFile = File(context.cacheDir, "prepos-input-${System.currentTimeMillis()}.$extension")
+        FileOutputStream(imageFile).use { output -> output.write(bytes) }
+        return imageFile
     }
 
     override fun handleOnDestroy() {

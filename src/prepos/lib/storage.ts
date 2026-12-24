@@ -184,6 +184,8 @@ function hydrateAppState(raw: AppState): AppState {
         }
       : defaults.proLibrary,
     legacyImport: asRecord(raw.legacyImport) ? raw.legacyImport : {},
+    busyBlocks: Array.isArray(raw.busyBlocks) ? raw.busyBlocks : [],
+    examEvents: Array.isArray(raw.examEvents) ? raw.examEvents : [],
   };
 }
 

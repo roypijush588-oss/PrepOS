@@ -3,8 +3,8 @@ import type { AppState, Subject, StudyWindow } from '../types';
 const days = [0, 1, 2, 3, 4, 5, 6];
 
 export const starterWindows: StudyWindow[] = [
-  { id: 'window-morning', start: '06:30', end: '07:30', label: 'Morning focus', days },
-  { id: 'window-evening', start: '19:00', end: '21:00', label: 'Evening study', days },
+  { id: 'window-morning', start: '07:00', end: '09:00', label: 'Morning focus', days },
+  { id: 'window-evening', start: '18:00', end: '21:30', label: 'Evening study', days },
 ];
 
 export const starterSubjects: Subject[] = [
@@ -51,4 +51,6 @@ export const initialState: AppState = {
   proLibrary: { notes: [], flashcardSets: [], quizSets: [] },
   legacyImport: {},
   onboardingComplete: false,
+  busyBlocks: [],
+  examEvents: [],
 };
