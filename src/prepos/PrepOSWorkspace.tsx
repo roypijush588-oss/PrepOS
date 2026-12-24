@@ -302,11 +302,6 @@ export default function PrepOSWorkspace({ legacyState, onExitToMadhyamikFocus }:
         </nav>
         <div className="sidebar-bottom">
           <div className="offline-card"><div className="offline-icon"><CloudOff size={16} /></div><div><strong>Local-first mode</strong><small>Your study data stays on this device.</small></div></div>
-          {onExitToMadhyamikFocus && (
-            <button className="nav-button" onClick={() => { setMobileMenuOpen(false); onExitToMadhyamikFocus(); }}>
-              <ChevronRight size={18} style={{ transform: 'rotate(180deg)' }} /><span>Back to Plan-X</span>
-            </button>
-          )}
           <button className={`nav-button ${page === 'settings' ? 'active' : ''}`} onClick={() => { setPage('settings'); setMobileMenuOpen(false); }}><Settings size={18} /><span>Settings & backup</span></button>
           <div className="sidebar-footer">Built for focused learning <span>✦</span></div>
         </div>
