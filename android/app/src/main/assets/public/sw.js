@@ -1,12 +1,12 @@
 const CACHE_PREFIX = 'madhyamik-focus-';
-const CACHE_VERSION = 'v2-45a0771683';
+const CACHE_VERSION = 'v2-3dcada2dc7';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const PRECACHE_URLS = [
   "/",
   "/apple-touch-icon.png",
-  "/assets/index-Bfn3jJ_1.js",
-  "/assets/index-ChhexS3E.css",
+  "/assets/index-DZDSmAvx.js",
+  "/assets/index-DaSGXt5P.css",
   "/icon-192.png",
   "/icon-512.png",
   "/icon.svg",

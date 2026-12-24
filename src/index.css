@@ -260,92 +260,12 @@ a {
   }
 }
 
-.hero {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid rgba(127, 169, 255, 0.2);
-  border-radius: 25px;
-  padding: 27px 30px;
-  background: linear-gradient(115deg, rgba(30, 65, 128, 0.88), rgba(20, 42, 78, 0.96) 60%, rgba(17, 38, 69, 0.9));
-  box-shadow: var(--shadow);
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  min-height: 185px;
-}
-
-.hero:after {
-  content: "";
-  position: absolute;
-  width: 310px;
-  height: 310px;
-  border-radius: 50%;
-  right: 18%;
-  top: -205px;
-  background: rgba(95, 151, 255, 0.14);
-  border: 1px solid rgba(150, 190, 255, 0.12);
-  box-shadow: 0 0 0 35px rgba(95, 151, 255, 0.035), 0 0 0 72px rgba(95, 151, 255, 0.025);
-}
-
 .eyebrow {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 1.5px;
   color: #b9d0ff;
   font-weight: 700;
-}
-
-.hero h1 {
-  font-size: clamp(22px, 3vw, 31px);
-  letter-spacing: -0.8px;
-  margin: 9px 0 7px;
-  line-height: 1.15;
-  font-weight: 700;
-}
-
-.hero p {
-  margin: 0;
-  color: #c4d4ee;
-  font-size: 13px;
-  max-width: 520px;
-}
-
-.hero-left {
-  position: relative;
-  z-index: 1;
-}
-
-.hero-right {
-  position: relative;
-  z-index: 1;
-  align-self: center;
-  min-width: 180px;
-  text-align: center;
-  padding: 13px 20px;
-  border-radius: 18px;
-  background: rgba(4, 14, 31, 0.28);
-  border: 1px solid rgba(188, 211, 255, 0.15);
-}
-
-.count-num {
-  font-size: 42px;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -2px;
-}
-
-.count-label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 1.4px;
-  color: #bfd0ed;
-  margin-top: 8px;
-}
-
-.count-date {
-  font-size: 11px;
-  color: #d9e5f8;
-  margin-top: 8px;
 }
 
 .grid {
@@ -1874,9 +1794,6 @@ a {
   .two-col {
     grid-template-columns: 1fr;
   }
-  .hero {
-    min-height: 175px;
-  }
 }
 
 @media (max-width: 760px) {
@@ -1921,35 +1838,6 @@ a {
   .today-pill {
     font-size: 10px;
     padding: 7px 8px;
-  }
-  .hero {
-    padding: 20px;
-    border-radius: 20px;
-    display: block;
-  }
-  .hero h1 {
-    font-size: 24px;
-  }
-  .hero p {
-    font-size: 12px;
-  }
-  .hero-right {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 11px;
-    margin-top: 17px;
-    padding: 10px;
-  }
-  .count-num {
-    font-size: 30px;
-  }
-  .count-label {
-    margin: 0;
-    text-align: left;
-  }
-  .count-date {
-    margin: 0;
   }
   .stats {
     gap: 9px;
@@ -2070,12 +1958,6 @@ a {
 @media (max-width: 380px) {
   .stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .count-num {
-    font-size: 26px;
-  }
-  .hero h1 {
-    font-size: 22px;
   }
 }
 
