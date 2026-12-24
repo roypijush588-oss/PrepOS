@@ -120,7 +120,7 @@ class GemmaRuntimePlugin : Plugin() {
                         .put("modelName", destination.name)
                         .put("sizeBytes", destination.length())
                 )
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 call.reject(error.message ?: "Could not import the selected model file.", error)
             }
         }
@@ -215,7 +215,7 @@ class GemmaRuntimePlugin : Plugin() {
                         .put("modelSizeBytes", modelFile.length())
                         .put("message", "Local model loaded successfully.")
                 )
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 try { nextEngine?.close() } catch (_: Throwable) { }
                 call.reject(error.message ?: "Could not initialize the local model.", error)
             } finally {
@@ -290,7 +290,7 @@ class GemmaRuntimePlugin : Plugin() {
                     .joinToString(separator = "") { it.text }
                     .ifBlank { response.toString() }
                 call.resolve(JSObject().put("text", responseText))
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 call.reject(error.message ?: "Local generation failed.", error)
             } finally {
                 try { tempImage?.delete() } catch (_: Throwable) { }
