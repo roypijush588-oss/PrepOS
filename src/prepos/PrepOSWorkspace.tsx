@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import type { AppState, ChatMessage, Page, PlannedTask, QuizQuestion, QuizSet, Subject, ProNote, ProFlashcardSet } from './types';
 import { loadAppState, saveAppState, exportBackup, importBackup } from './lib/storage';
-import { daysUntil, generateDailyPlan, generateWeeklyPlan, minutesAvailableToday, todayKey, getAdaptiveStudyInsights } from './lib/planner';
+import { daysUntil, generateDailyPlan, generateWeeklyPlan, minutesAvailableToday, todayKey, getAdaptiveStudyInsights, getStudyStreak } from './lib/planner';
 import { askLocalGemma, getGemmaStatus, tutorSystemInstruction, importLocalGemmaModel, loadLocalGemmaModel, unloadLocalGemmaModel, type GemmaStatus } from './lib/ai';
 import { generateQuestionSet, gradeObjectiveAnswers, evaluateWrittenAnswer } from './lib/practice';
 import { applyPracticePerformance, applyRevisionResult, getDueRevisions } from './lib/revision';
@@ -29,7 +29,7 @@ const demoQuestions: QuizQuestion[] = [
   { id: 'demo-3', kind: 'mcq', marks: 1, prompt: 'If the sum of two angles of a triangle is 90°, the third angle is…', options: ['30°', '60°', '90°', '180°'], correctIndex: 2, explanation: 'The sum of the interior angles of a triangle is 180°.' },
 ];
 
-const todayLabel = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
+const todayLabel = () => new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
 const greeting = () => {
   const hour = new Date().getHours();
   return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -49,6 +49,7 @@ export default function PrepOSWorkspace({ legacyState, onExitToMadhyamikFocus }:
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quiz, setQuiz] = useState<{ set: QuizSet; index: number; answers: string[]; startedAt: string; deadlineMs?: number } | null>(null);
   const quizSubmitLockRef = useRef(false);
+  const quizDraftRestoreCheckedRef = useRef(false);
   const [questionCount, setQuestionCount] = useState(20);
   const [selectedSubjectId, setSelectedSubjectId] = useState('');
   const [selectedChapterId, setSelectedChapterId] = useState('');
@@ -56,6 +57,7 @@ export default function PrepOSWorkspace({ legacyState, onExitToMadhyamikFocus }:
   const [tutorSourceText, setTutorSourceText] = useState('');
   const [practiceMode, setPracticeMode] = useState<'practice' | 'mock'>('practice');
   const [clockNow, setClockNow] = useState(Date.now());
+  const [dayTick, setDayTick] = useState(0);
   const [isGenerating, setIsGenerating] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [isReady, setIsReady] = useState(false);
@@ -103,14 +105,26 @@ export default function PrepOSWorkspace({ legacyState, onExitToMadhyamikFocus }:
     void finishQuiz();
   }, [quiz?.set.id, quiz?.deadlineMs, clockNow]);
 
+  // Refresh date-dependent labels (topbar date, today's plan) when the day rolls over.
   useEffect(() => {
-    if (!state?.activeQuizDraft || quiz) return;
+    const now = new Date();
+    const nextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 30);
+    const timer = window.setTimeout(() => setDayTick((tick) => tick + 1), Math.max(1000, nextDay.getTime() - now.getTime()));
+    return () => window.clearTimeout(timer);
+  }, [dayTick]);
+
+  useEffect(() => {
+    // Restore a saved draft once after load. After the student closes the quiz
+    // modal, keep it closed until they choose "Start / resume" again.
+    if (!isReady || quizDraftRestoreCheckedRef.current || quiz) return;
+    quizDraftRestoreCheckedRef.current = true;
+    if (!state?.activeQuizDraft) return;
     const draft = state.activeQuizDraft;
     const savedSet = state.quizzes.find((item) => item.id === draft.quizId);
     if (!savedSet) return;
     const answers = savedSet.questions.map((question) => draft.answers[question.id] ?? '');
     setQuiz({ set: savedSet, index: Math.min(draft.currentIndex, savedSet.questions.length - 1), answers, startedAt: draft.startedAt, ...(draft.deadlineMs ? { deadlineMs: draft.deadlineMs } : {}) });
-  }, [state?.activeQuizDraft, state?.quizzes, quiz]);
+  }, [isReady, state?.activeQuizDraft, state?.quizzes, quiz]);
 
   useEffect(() => {
     if (!toast) return;
@@ -150,15 +164,14 @@ export default function PrepOSWorkspace({ legacyState, onExitToMadhyamikFocus }:
   const createWeeklyPlan = () => {
     if (!state) return;
     const today = todayKey();
+    const keptTasks = state.tasks.filter((task) => task.date < today || task.completed || task.source === 'manual');
     const generated = generateWeeklyPlan(state, new Date());
+    const safeGenerated = generated.filter((task) => !keptTasks.some((reserved) => reserved.date === task.date && task.start < reserved.end && task.end > reserved.start));
     update((current) => ({
       ...current,
-      tasks: [
-        ...current.tasks.filter((task) => task.date < today || task.completed || task.source === 'manual'),
-        ...generated,
-      ],
+      tasks: [...current.tasks.filter((task) => task.date < today || task.completed || task.source === 'manual'), ...safeGenerated],
     }));
-    flash(`PrepOS prepared ${generated.length} study blocks across the next seven days.`);
+    flash(safeGenerated.length ? `PrepOS prepared ${safeGenerated.length} study blocks across the next seven days.` : 'No free study blocks fit the next seven days. Check your study windows in Settings.');
   };
 
   const completeTask = (task: PlannedTask) => {
@@ -223,11 +236,24 @@ export default function PrepOSWorkspace({ legacyState, onExitToMadhyamikFocus }:
   };
 
   const startDemoQuiz = () => {
-    const subject = state?.subjects.find((item) => item.id === 'math') ?? state?.subjects[0];
+    if (!state) return;
+    const existing = state.quizzes.find((item) => item.source === 'sample' && item.title === 'Mathematics quick check');
+    if (existing) { startQuiz(existing); return; }
+    const subject = state.subjects.find((item) => item.id === 'math') ?? state.subjects[0];
     if (!subject) return;
     const set: QuizSet = { id: makeId(), title: 'Mathematics quick check', subjectId: subject.id, chapterTitle: 'General practice', questions: demoQuestions, createdAt: new Date().toISOString(), source: 'sample', mode: 'practice' };
     update((current) => ({ ...current, quizzes: [set, ...current.quizzes] }));
     startQuiz(set);
+  };
+
+  const deleteQuiz = (quizId: string) => {
+    update((current) => ({
+      ...current,
+      quizzes: current.quizzes.filter((item) => item.id !== quizId),
+      ...(current.activeQuizId === quizId ? { activeQuizId: undefined, activeQuizDraft: undefined } : {}),
+    }));
+    if (quiz?.set.id === quizId) setQuiz(null);
+    flash('Question set removed from this device.');
   };
 
   const createAiQuiz = async () => {
@@ -316,14 +342,14 @@ export default function PrepOSWorkspace({ legacyState, onExitToMadhyamikFocus }:
 
       <main className="main-content">
         <header className="topbar">
-          <div className="topbar-left"><button className="icon-button menu-trigger" onClick={() => setMobileMenuOpen(true)} aria-label="Open menu"><Menu size={20} /></button><div><div className="breadcrumb">Workspace <ChevronRight size={13} /> <strong>{navItems.find((item) => item.id === page)?.label ?? 'Settings'}</strong></div><div className="topbar-date">{todayLabel}</div></div></div>
+          <div className="topbar-left"><button className="icon-button menu-trigger" onClick={() => setMobileMenuOpen(true)} aria-label="Open menu"><Menu size={20} /></button><div><div className="breadcrumb">Workspace <ChevronRight size={13} /> <strong>{navItems.find((item) => item.id === page)?.label ?? 'Settings'}</strong></div><div className="topbar-date">{todayLabel()}</div></div></div>
           <div className="topbar-actions"><div className={`ai-status ${modelStatus.loaded ? 'ready' : ''}`}><span className="status-light" />{modelStatus.loaded ? 'Gemma ready' : 'AI not connected'}</div><button className="icon-button" onClick={() => setPage('settings')} aria-label="Settings"><Settings size={18} /></button></div>
         </header>
 
         {page === 'dashboard' && <Dashboard state={state} tasks={todayTasks} modelStatus={modelStatus} completedToday={completedToday} minutesPlanned={minutesPlanned} minutesCompleted={minutesCompleted} completedChapters={completedChapters} totalChapters={totalChapters} onCreatePlan={createPlan} onCompleteTask={completeTask} onGo={setPage} onEditProfile={() => setShowProfile(true)} />}
         {page === 'planner' && <PlannerPage state={state} tasks={todayTasks} allTasks={state.tasks} onCreatePlan={createPlan} onCreateWeeklyPlan={createWeeklyPlan} onCompleteTask={completeTask} onGoSettings={() => setPage('settings')} />}
         {page === 'learn' && <TutorPage state={state} modelStatus={modelStatus} input={tutorInput} setInput={setTutorInput} sourceText={tutorSourceText} setSourceText={setTutorSourceText} onSend={sendTutorMessage} chatEndRef={chatEndRef} onGoSettings={() => setPage('settings')} />}
-        {page === 'practice' && <PracticePage state={state} modelStatus={modelStatus} questionCount={questionCount} mode={practiceMode} isGenerating={isGenerating} subjectId={selectedSubjectId || state.subjects[0]?.id || ''} chapterId={selectedChapterId} sourceText={questionSourceText} onSubjectChange={(id) => { setSelectedSubjectId(id); setSelectedChapterId(''); }} onChapterChange={setSelectedChapterId} onSourceTextChange={setQuestionSourceText} onQuestionCountChange={setQuestionCount} onModeChange={setPracticeMode} onDemo={startDemoQuiz} onCreateAiQuiz={createAiQuiz} onStartQuiz={startQuiz} />}
+        {page === 'practice' && <PracticePage state={state} modelStatus={modelStatus} questionCount={questionCount} mode={practiceMode} isGenerating={isGenerating} subjectId={selectedSubjectId || state.subjects[0]?.id || ''} chapterId={selectedChapterId} sourceText={questionSourceText} onSubjectChange={(id) => { setSelectedSubjectId(id); setSelectedChapterId(''); }} onChapterChange={setSelectedChapterId} onSourceTextChange={setQuestionSourceText} onQuestionCountChange={setQuestionCount} onModeChange={setPracticeMode} onDemo={startDemoQuiz} onCreateAiQuiz={createAiQuiz} onStartQuiz={startQuiz} onDeleteQuiz={deleteQuiz} />}
         {page === 'progress' && <ProgressPage state={state} onUpdate={(next) => setState(next)} />}
         {page === 'workspace' && <ProWorkspacePage state={state} modelStatus={modelStatus} onUpdate={(next) => setState(next)} onOpenTutor={() => setPage('learn')} onStartQuiz={startQuiz} />}
         {page === 'settings' && <SettingsPage state={state} modelStatus={modelStatus} onUpdate={(next) => setState(next)} onAddWindow={addWindow} onUpdateWindow={updateWindow} onRemoveWindow={removeWindow} onToggleWindowDay={toggleWindowDay} onExport={() => void exportBackup(state)} onImport={() => fileRef.current?.click()} onOpenProfile={() => setShowProfile(true)} onRefreshModel={() => void getGemmaStatus().then(setModelStatus)} onImportModel={async () => { try { const picked = await importLocalGemmaModel(); const loaded = await loadLocalGemmaModel(picked.modelPath); setModelStatus(loaded); flash(loaded.loaded ? `Loaded ${picked.modelName}.` : loaded.message || 'Model import complete.'); } catch (error) { flash(error instanceof Error ? error.message : 'Model import failed.'); } }} onLoadModel={async () => { try { const loaded = await loadLocalGemmaModel(modelStatus.modelPath); setModelStatus(loaded); flash(loaded.loaded ? `Loaded ${loaded.modelName ?? 'local model'}.` : loaded.message || 'Could not load model.'); } catch (error) { flash(error instanceof Error ? error.message : 'Model load failed.'); } }} onUnloadModel={async () => { try { const status = await unloadLocalGemmaModel(); setModelStatus(status); flash(status.message || 'Local model unloaded.'); } catch (error) { flash(error instanceof Error ? error.message : 'Could not unload model.'); } }} onEnableReminders={async () => { try { await requestPrepOSReminderPermissions(); update((current) => ({ ...current, profile: { ...current.profile, reminderEnabled: true } })); flash('Reminder permissions checked. PrepOS will sync scheduled sessions with Android alarms.'); } catch (error) { flash(error instanceof Error ? error.message : 'Could not enable reminders.'); } }} />}
@@ -333,6 +359,7 @@ export default function PrepOSWorkspace({ legacyState, onExitToMadhyamikFocus }:
       <nav className="mobile-nav">{navItems.map((item) => <button key={item.id} className={page === item.id ? 'active' : ''} onClick={() => setPage(item.id)}><item.icon size={19} /><span>{item.short}</span></button>)}</nav>
       {toast && <div className="toast"><CheckCircle2 size={16} />{toast}</div>}
       {showProfile && <ProfileModal state={state} onClose={() => setShowProfile(false)} onSave={(profile) => { update((current) => ({ ...current, profile, onboardingComplete: true })); setShowProfile(false); flash('Student profile updated.'); }} />}
+      {!state.onboardingComplete && !showProfile && <OnboardingModal profile={state.profile} onSave={(profile) => { update((current) => ({ ...current, profile, onboardingComplete: true })); flash(`Welcome, ${profile.studentName.split(' ')[0] || 'student'}. Your study space is ready.`); }} onSkip={() => { update((current) => ({ ...current, onboardingComplete: true })); }} />}
       <input ref={fileRef} type="file" accept="application/json" hidden onChange={async (event) => { const file = event.target.files?.[0]; if (!file) return; try { const imported = await importBackup(file); setState(imported); flash('Backup restored successfully.'); } catch (error) { flash(error instanceof Error ? error.message : 'Import failed.'); } event.currentTarget.value = ''; }} />
       {quiz && <QuizModal quiz={quiz} secondsRemaining={quiz.deadlineMs ? Math.max(0, Math.ceil((quiz.deadlineMs - clockNow) / 1000)) : null} onAnswer={saveQuizAnswer} onNext={() => setQuiz((current) => { if (!current) return current; const nextIndex = Math.min(current.set.questions.length - 1, current.index + 1); update((saved) => ({ ...saved, activeQuizDraft: saved.activeQuizDraft ? { ...saved.activeQuizDraft, currentIndex: nextIndex, updatedAt: new Date().toISOString() } : undefined })); return { ...current, index: nextIndex }; })} onPrevious={() => setQuiz((current) => current ? { ...current, index: Math.max(0, current.index - 1) } : current)} onFinish={finishQuiz} onClose={() => setQuiz(null)} />}
     </div>
@@ -346,10 +373,11 @@ function Dashboard({ state, tasks, modelStatus, completedToday, minutesPlanned, 
   const days = daysUntil(state.profile.examDate);
   const focusPercent = minutesPlanned ? Math.round(minutesCompleted / minutesPlanned * 100) : 0;
   const weakSubject = [...state.subjects].sort((a, b) => a.confidence - b.confidence)[0];
+  const streak = getStudyStreak(state.logs);
   return <div className="page-wrap">
     <section className="welcome-row"><div><div className="eyebrow">YOUR PERSONAL STUDY SPACE</div><h1>{greeting()}, {state.profile.studentName.split(' ')[0]} <span className="wave">✦</span></h1><p>Small, consistent study sessions make a strong result.</p></div><button className="button button-secondary profile-edit" onClick={onEditProfile}><Settings size={16} /> Edit profile</button></section>
     {!modelStatus.loaded && <section className="notice-card"><div className="notice-symbol"><BrainCircuit size={19} /></div><div className="notice-copy"><strong>Connect your offline AI tutor</strong><span>The app workspace is ready. The Android LiteRT-LM bridge and a compatible Gemma model still need to be connected.</span></div><button className="text-link" onClick={() => onGo('settings')}>Setup <ArrowRight size={15} /></button></section>}
-    <section className="hero-card"><div className="hero-copy"><div className="hero-kicker"><Sparkles size={14} /> TODAY'S FOCUS</div><h2>Make today<br />count.</h2><p>{tasks.length ? `${completedToday} of ${tasks.length} study blocks completed. Keep your momentum going.` : 'Your study plan is waiting. Generate a routine based on your available time and chapter priorities.'}</p><button className="button button-white" onClick={tasks.length ? () => onGo('planner') : onCreatePlan}>{tasks.length ? 'Open study plan' : 'Generate today’s plan'} <ArrowRight size={16} /></button></div><div className="hero-visual"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="hero-book"><BookOpen size={54} strokeWidth={1.45} /></div><div className="floating-chip chip-top"><Flame size={14} /> Stay consistent</div><div className="floating-chip chip-bottom"><Target size={14} /> One block at a time</div></div></section>
+    <section className="hero-card"><div className="hero-copy"><div className="hero-kicker"><Sparkles size={14} /> TODAY'S FOCUS</div><h2>Make today<br />count.</h2><p>{tasks.length ? `${completedToday} of ${tasks.length} study blocks completed. Keep your momentum going.` : 'Your study plan is waiting. Generate a routine based on your available time and chapter priorities.'}</p><button className="button button-white" onClick={tasks.length ? () => onGo('planner') : onCreatePlan}>{tasks.length ? 'Open study plan' : 'Generate today’s plan'} <ArrowRight size={16} /></button></div><div className="hero-visual"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="hero-book"><BookOpen size={54} strokeWidth={1.45} /></div><div className="floating-chip chip-top"><Flame size={14} /> {streak > 0 ? `${streak}-day streak` : 'Start your streak'}</div><div className="floating-chip chip-bottom"><Target size={14} /> One block at a time</div></div></section>
     <section className="stats-grid">
       <StatCard icon={<Clock3 size={17} />} label="Study time planned" value={formatMinutes(minutesPlanned)} sub={`${formatMinutes(minutesCompleted)} completed`} progress={focusPercent} />
       <StatCard icon={<CheckCircle2 size={17} />} label="Today's sessions" value={`${completedToday}/${tasks.length}`} sub="Completed study blocks" progress={tasks.length ? completedToday / tasks.length * 100 : 0} />
@@ -382,7 +410,7 @@ function PlannerPage({ state, tasks, allTasks, onCreatePlan, onCreateWeeklyPlan,
   const weekDates = Array.from({ length: 7 }, (_, i) => { const date = new Date(weekStart); date.setDate(date.getDate() + i); return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; });
   return <div className="page-wrap"><PageHeading eyebrow="TIME-BASED ROUTINE" title="Your study plan" description="Adaptive study blocks are scheduled inside your weekday availability windows. Completed work is preserved when you rebuild the plan." action={<div className="heading-action-stack"><button className="button button-primary" onClick={onCreatePlan}><RefreshCw size={16} /> Rebuild today</button><button className="button button-secondary" onClick={onCreateWeeklyPlan}><CalendarDays size={16} /> Generate 7-day plan</button></div>} />
     <div className="planner-summary"><div><span>Available today</span><strong>{formatMinutes(available)}</strong></div><div><span>Planned study</span><strong>{formatMinutes(total)}</strong></div><div><span>Study blocks</span><strong>{tasks.length}</strong></div><div className="planner-edit"><button className="text-link" onClick={onGoSettings}>Edit study hours <ArrowRight size={15} /></button></div></div>
-    <div className="panel planner-panel"><div className="panel-heading"><div><div className="eyebrow">{todayLabel.toUpperCase()}</div><h3>Daily timeline</h3></div><span className="soft-pill">{tasks.filter((task) => task.completed).length} completed</span></div>
+    <div className="panel planner-panel"><div className="panel-heading"><div><div className="eyebrow">{todayLabel().toUpperCase()}</div><h3>Daily timeline</h3></div><span className="soft-pill">{tasks.filter((task) => task.completed).length} completed</span></div>
       {tasks.length ? <div className="timeline">{tasks.map((task) => <div className="timeline-item" key={task.id}><div className="timeline-time">{task.start}<span>{task.end}</span></div><div className="timeline-rail"><span className={`timeline-dot ${task.completed ? 'done' : ''}`} /><span className="timeline-line" /></div><div className={`timeline-card ${task.completed ? 'done-card' : ''}`}><div className="timeline-card-top"><span className="kind-pill">{task.kind}</span><span>{task.durationMinutes} min</span></div><strong>{task.title}</strong><span className="timeline-subject"><i style={{ background: getSubject(state.subjects, task.subjectId)?.color }} />{getSubject(state.subjects, task.subjectId)?.name}</span><button className={`button ${task.completed ? 'button-success' : 'button-secondary'} mark-button`} onClick={() => onCompleteTask(task)}>{task.completed ? <><Check size={14} /> Completed</> : 'Mark complete'}</button></div></div>)}</div> : <EmptyState icon={<Clock3 size={22} />} title="Your timeline is clear" text="Generate a plan or add available study windows in Settings." action="Generate plan" onAction={onCreatePlan} />}
     </div>
     <div className="panel weekly-plan-panel"><div className="panel-heading"><div><div className="eyebrow">NEXT SEVEN DAYS</div><h3>Weekly routine preview</h3></div><span className="soft-pill">{allTasks.filter((task) => weekDates.includes(task.date)).length} blocks</span></div>{weekDates.map((date, index) => { const dayTasks = allTasks.filter((task) => task.date === date).sort((a,b) => a.start.localeCompare(b.start)); const d = new Date(`${date}T12:00:00`); return <div className="weekly-day-row" key={date}><div className="weekly-day-label"><strong>{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()]}</strong><span>{d.toLocaleDateString('en-IN',{day:'numeric',month:'short'})}{index===0?' · Today':''}</span></div><div className="weekly-day-tasks">{dayTasks.length ? dayTasks.slice(0,3).map((task) => <span key={task.id} className={task.completed?'weekly-task done':'weekly-task'}>{task.start} · {getSubject(state.subjects,task.subjectId)?.name ?? 'Study'}</span>) : <span className="weekly-empty">No plan generated</span>}{dayTasks.length>3 && <small>+{dayTasks.length-3} more</small>}</div></div>; })}</div>
@@ -407,17 +435,17 @@ function TutorPage({ state, modelStatus, input, setInput, sourceText, setSourceT
 
 function ArrowUpRightIcon() { return <ArrowRight size={14} />; }
 
-function PracticePage({ state, modelStatus, questionCount, mode, isGenerating, subjectId, chapterId, sourceText, onSubjectChange, onChapterChange, onSourceTextChange, onQuestionCountChange, onModeChange, onDemo, onCreateAiQuiz, onStartQuiz }: {
+function PracticePage({ state, modelStatus, questionCount, mode, isGenerating, subjectId, chapterId, sourceText, onSubjectChange, onChapterChange, onSourceTextChange, onQuestionCountChange, onModeChange, onDemo, onCreateAiQuiz, onStartQuiz, onDeleteQuiz }: {
   state: AppState; modelStatus: GemmaStatus; questionCount: number; mode: 'practice' | 'mock'; isGenerating: boolean; subjectId: string; chapterId: string; sourceText: string;
   onSubjectChange: (id: string) => void; onChapterChange: (id: string) => void; onSourceTextChange: (value: string) => void;
   onQuestionCountChange: (value: number) => void; onModeChange: (value: 'practice' | 'mock') => void;
-  onDemo: () => void; onCreateAiQuiz: () => void; onStartQuiz: (set: QuizSet) => void;
+  onDemo: () => void; onCreateAiQuiz: () => void; onStartQuiz: (set: QuizSet) => void; onDeleteQuiz: (quizId: string) => void;
 }) {
   const selectedSubject = state.subjects.find((item) => item.id === subjectId);
   return <div className="page-wrap"><PageHeading eyebrow="ACTIVE RECALL" title="Practice & mock tests" description="Create objective and written question sets, timed mock tests and local answer reviews." action={<button className="button button-primary" onClick={onCreateAiQuiz} disabled={!modelStatus.loaded || isGenerating}><Sparkles size={16} /> {isGenerating ? 'Generating batches…' : 'Generate with Gemma'}</button>} />
     <div className="practice-config panel"><label>Subject<select value={subjectId} onChange={(event) => onSubjectChange(event.target.value)}>{state.subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label><label>Chapter<select value={chapterId} onChange={(event) => onChapterChange(event.target.value)}><option value="">All chapters / general</option>{(selectedSubject?.chapters ?? []).map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.title}</option>)}</select></label><label>Mode<select value={mode} onChange={(event) => onModeChange(event.target.value as 'practice' | 'mock')}><option value="practice">Quick practice · MCQ</option><option value="mock">Mock test · Mixed questions</option></select></label><label>Question count<select value={questionCount} onChange={(event) => onQuestionCountChange(Number(event.target.value))}>{[5,10,20,30,50,75,100].map((count) => <option key={count} value={count}>{count} questions</option>)}</select></label><div className="config-note"><Timer size={16}/>{mode === 'mock' ? `${Math.max(20, questionCount * 2)} minute timed test · MCQ + written answers` : 'Untimed MCQ practice with explanations'}</div><label className="source-passage-field">Textbook passage (optional)<textarea rows={3} value={sourceText} onChange={(event) => onSourceTextChange(event.target.value)} maxLength={8000} placeholder="Paste source text to keep generated questions grounded in your textbook."/><small>{sourceText.length}/8000 characters</small></label><button className="button button-primary generate-practice" onClick={onCreateAiQuiz} disabled={!modelStatus.loaded || isGenerating}><Sparkles size={16}/>{isGenerating ? 'Generating questions…' : `Generate ${questionCount} questions`}</button></div>
     <div className="practice-banner"><div className="practice-banner-copy"><div className="hero-kicker"><Target size={14} /> PRACTICE WITH PURPOSE</div><h2>Learn it. Try it.<br />Know it.</h2><p>Requests up to 100 questions are generated in smaller batches. If a batch fails validation, the app reports an error instead of inventing replacement questions.</p><button className="button button-white" onClick={onDemo}>Try sample quiz <ArrowRight size={15} /></button></div><div className="practice-art"><div className="practice-paper"><div /><div /><div /><span><CheckCircle2 size={24} /></span></div><div className="practice-orbit" /></div></div>
-    <div className="section-title-row"><div><div className="eyebrow">PRO LEARNING TOOLS · INTEGRATED</div><h3>Practice library</h3></div></div><div className="panel quiz-history"><div className="panel-heading"><div><div className="eyebrow">SAVED SETS</div><h3>Your question bank</h3></div><span className="soft-pill">{state.quizzes.length} saved</span></div>{state.quizzes.length ? state.quizzes.map((set) => <div className="saved-quiz-row" key={set.id}><div className="quiz-list-icon"><BookOpen size={17} /></div><div><strong>{set.title}</strong><span>{set.questions.length} questions · {set.chapterTitle} · {set.mode === 'mock' ? 'Timed mock' : 'Practice'}</span></div><span className="source-tag">{set.source}</span><button className="text-link" onClick={() => onStartQuiz(set)}>Start / resume <ArrowRight size={14}/></button></div>) : <EmptyState icon={<ListChecks size={22} />} title="No saved tests yet" text="Generated question sets are saved on this device." action="Try sample quiz" onAction={onDemo} />}</div>
+    <div className="section-title-row"><div><div className="eyebrow">PRO LEARNING TOOLS · INTEGRATED</div><h3>Practice library</h3></div></div><div className="panel quiz-history"><div className="panel-heading"><div><div className="eyebrow">SAVED SETS</div><h3>Your question bank</h3></div><span className="soft-pill">{state.quizzes.length} saved</span></div>{state.quizzes.length ? state.quizzes.map((set) => <div className="saved-quiz-row" key={set.id}><div className="quiz-list-icon"><BookOpen size={17} /></div><div><strong>{set.title}</strong><span>{set.questions.length} questions · {set.chapterTitle} · {set.mode === 'mock' ? 'Timed mock' : 'Practice'}</span></div><span className="source-tag">{set.source}</span><button className="text-link" onClick={() => onStartQuiz(set)}>Start / resume <ArrowRight size={14}/></button><button className="icon-button danger" aria-label={`Delete ${set.title}`} onClick={() => onDeleteQuiz(set.id)}><Trash2 size={14} /></button></div>) : <EmptyState icon={<ListChecks size={22} />} title="No saved tests yet" text="Generated question sets are saved on this device." action="Try sample quiz" onAction={onDemo} />}</div>
     <div className="panel quiz-history"><div className="panel-heading"><div><div className="eyebrow">EXAM HISTORY</div><h3>Submitted attempts</h3></div><span className="soft-pill">{state.attempts.length} attempts</span></div>{state.attempts.slice(0,8).map((attempt) => <div className="saved-quiz-row" key={attempt.id}><div className="quiz-list-icon"><CheckCircle2 size={17}/></div><div><strong>{attempt.title}</strong><span>{attempt.objectiveCorrect}/{attempt.objectiveTotal} objective correct · {attempt.awardedMarks}/{attempt.totalMarks} marks · {attempt.writtenPending} pending written</span></div><span className="source-tag">{attempt.mode}</span>{attempt.writtenReviews?.length ? <details className="attempt-review"><summary>Review written answers</summary>{attempt.writtenReviews.map((review) => <div className="written-review-item" key={review.questionId}><strong>{review.question}</strong><span>{review.awardedMarks}/{review.maxMarks} · {review.status}</span><p>{review.feedback}</p>{review.missingKeyPoints.length > 0 && <small>Review points: {review.missingKeyPoints.join(' · ')}</small>}</div>)}</details> : null}</div>)}</div>
     <p className="verification-note"><ShieldCheck size={15} /> Generated questions are practice material, not verified official WBBSE questions unless they come from a verified source you provide.</p>
   </div>;
@@ -537,6 +565,12 @@ function SettingsPage({ state, modelStatus, onUpdate, onAddWindow, onUpdateWindo
   </div>;
 }
 
+function OnboardingModal({ profile: initialProfile, onSave, onSkip }: { profile: AppState['profile']; onSave: (profile: AppState['profile']) => void; onSkip: () => void }) {
+  const [profile, setProfile] = useState({ ...initialProfile, studentName: initialProfile.studentName === 'Student' ? '' : initialProfile.studentName });
+  const canSave = profile.studentName.trim().length > 0;
+  return <div className="modal-backdrop" role="presentation"><div className="modal-card profile-modal onboarding-modal" role="dialog" aria-modal="true" aria-labelledby="onboarding-title"><div className="modal-heading"><div><div className="eyebrow">WELCOME TO PREPOS</div><h2 id="onboarding-title">Let’s set up your study space</h2></div><button className="icon-button" onClick={onSkip} aria-label="Close"><X size={18} /></button></div><p className="onboarding-lead">Your plan, progress and notes stay on this device. Only your name and exam date are needed to start — you can change them any time in Settings.</p><div className="form-grid"><label className="form-field full-span">What should I call you?<input value={profile.studentName} onChange={(event) => setProfile({ ...profile, studentName: event.target.value })} placeholder="Your name" autoFocus /></label><label className="form-field full-span">Board<input value={profile.board} onChange={(event) => setProfile({ ...profile, board: event.target.value })} placeholder="WBBSE" /></label><label className="form-field">Class<input value={profile.className} onChange={(event) => setProfile({ ...profile, className: event.target.value })} placeholder="Class 10" /></label><label className="form-field">Madhyamik exam date<input type="date" value={profile.examDate} onChange={(event) => setProfile({ ...profile, examDate: event.target.value })} /></label><label className="form-field full-span">Preferred explanation language<select value={profile.language} onChange={(event) => setProfile({ ...profile, language: event.target.value as AppState['profile']['language'] })}><option>Mixed</option><option>বাংলা</option><option>English</option></select></label></div><div className="modal-actions"><button className="button button-ghost" onClick={onSkip}>Skip for now</button><button className="button button-primary" onClick={() => onSave({ ...profile, studentName: profile.studentName.trim() })} disabled={!canSave}>Start studying <ArrowRight size={15} /></button></div></div></div>;
+}
+
 function ProfileModal({ state, onClose, onSave }: { state: AppState; onClose: () => void; onSave: (profile: AppState['profile']) => void }) {
   const [profile, setProfile] = useState(state.profile);
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><div className="modal-card profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-title"><div className="modal-heading"><div><div className="eyebrow">STUDENT PROFILE</div><h2 id="profile-title">Personalize your plan</h2></div><button className="icon-button" onClick={onClose} aria-label="Close"><X size={18} /></button></div><div className="form-grid"><label className="form-field full-span">Student name<input value={profile.studentName} onChange={(event) => setProfile({ ...profile, studentName: event.target.value })} placeholder="Your name" /></label><label className="form-field">Board<input value={profile.board} onChange={(event) => setProfile({ ...profile, board: event.target.value })} /></label><label className="form-field">Class<input value={profile.className} onChange={(event) => setProfile({ ...profile, className: event.target.value })} /></label><label className="form-field full-span">Madhyamik exam date<input type="date" value={profile.examDate} onChange={(event) => setProfile({ ...profile, examDate: event.target.value })} /></label><label className="form-field full-span">Preferred explanation language<select value={profile.language} onChange={(event) => setProfile({ ...profile, language: event.target.value as AppState['profile']['language'] })}><option>Mixed</option><option>বাংলা</option><option>English</option></select></label></div><div className="modal-actions"><button className="button button-ghost" onClick={onClose}>Cancel</button><button className="button button-primary" onClick={() => onSave(profile)}>Save profile <Check size={16} /></button></div></div></div>;
@@ -552,12 +586,31 @@ function QuizModal({ quiz, secondsRemaining, onAnswer, onNext, onPrevious, onFin
   const correct = isMcq && answered && selectedIndex === question.correctIndex;
   const mock = quiz.set.mode === 'mock';
   const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`;
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === 'Escape') { onClose(); return; }
+      if (isMcq && /^[1-9]$/.test(event.key)) {
+        const optionIndex = Number(event.key) - 1;
+        const locked = secondsRemaining === 0 || (answered && mock);
+        if (!locked && optionIndex < question.options.length) { event.preventDefault(); onAnswer(String(optionIndex)); }
+        return;
+      }
+      if (event.key === 'ArrowRight' || event.key === 'Enter') { event.preventDefault(); if (last) onFinish(); else onNext(); return; }
+      if (event.key === 'ArrowLeft' && quiz.index > 0) { event.preventDefault(); onPrevious(); }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isMcq, question, answered, mock, secondsRemaining, last, quiz.index, onAnswer, onNext, onPrevious, onFinish, onClose]);
   return <div className="modal-backdrop" role="presentation"><div className="modal-card quiz-modal" role="dialog" aria-modal="true" aria-labelledby="quiz-title"><div className="quiz-top"><div><div className="eyebrow">{mock ? 'TIMED MOCK TEST' : 'PRACTICE SESSION'}</div><h2 id="quiz-title">{quiz.set.title}</h2></div><button className="icon-button" onClick={onClose} aria-label="Close quiz"><X size={18} /></button></div>
     <div className="quiz-progress-row"><span>Question {quiz.index + 1} of {quiz.set.questions.length} · {question.marks} mark(s)</span><span>{secondsRemaining !== null ? formatTime(secondsRemaining) : `${Math.round((quiz.index + 1) / quiz.set.questions.length * 100)}%`}</span></div><div className="progress-track"><div className="progress-fill" style={{ width: `${(quiz.index + 1) / quiz.set.questions.length * 100}%` }} /></div>
     <div className="quiz-question"><span className="question-number">{question.kind.toUpperCase()}</span><h3>{question.prompt}</h3></div>
     {isMcq ? <div className="quiz-options">{question.options.map((option, index) => <button key={`${index}-${option}`} disabled={(answered && mock) || secondsRemaining === 0} className={`quiz-option ${selectedIndex === index ? 'selected' : ''} ${answered && !mock && index === question.correctIndex ? 'correct' : ''} ${answered && !mock && selectedIndex === index && !correct ? 'incorrect' : ''}`} onClick={() => onAnswer(String(index))}><span>{String.fromCharCode(65 + index)}</span>{option}{answered && !mock && index === question.correctIndex && <CheckCircle2 size={17} />}</button>)}</div> : <label className="written-answer-field">Your written answer<textarea value={selected} onChange={(event) => onAnswer(event.target.value)} rows={7} placeholder="Write your answer in your own words…" disabled={mock && secondsRemaining === 0} /><small>Keep it in your own words. The local model will compare it with the marking points after submission.</small></label>}
     {answered && !mock && isMcq && <div className={`answer-explanation ${correct ? 'is-correct' : 'is-wrong'}`}><strong>{correct ? 'Correct answer' : 'Review this answer'}</strong><p>{question.explanation || 'Compare your selection with the correct answer.'}</p></div>}
     {answered && !mock && !isMcq && <div className="answer-explanation"><strong>Answer saved</strong><p>It will be checked against the local marking rubric when you submit the set.</p></div>}
-    <div className="modal-actions quiz-actions"><button className="button button-ghost" onClick={onClose}>Close / save draft</button><div className="quiz-action-right">{quiz.index > 0 && <button className="button button-ghost" onClick={onPrevious}>Previous</button>}{!last ? <button className="button button-primary" onClick={onNext}>Next question <ArrowRight size={15} /></button> : <button className="button button-primary" onClick={onFinish}>Submit test <Check size={15} /></button>}</div></div>
+    <div className="modal-actions quiz-actions"><button className="button button-ghost" onClick={onClose}>Close / save draft</button><span className="quiz-shortcut-hint">{isMcq ? '1–9 answer · Enter next · ← back · Esc close' : 'Enter next · ← back · Esc close'}</span><div className="quiz-action-right">{quiz.index > 0 && <button className="button button-ghost" onClick={onPrevious}>Previous</button>}{!last ? <button className="button button-primary" onClick={onNext}>Next question <ArrowRight size={15} /></button> : <button className="button button-primary" onClick={onFinish}>Submit test <Check size={15} /></button>}</div></div>
   </div></div>;
 }

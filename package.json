@@ -38,5 +38,6 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "@types/express": "^4.17.21"
-  }
+  },
+  "description": "PrepOS — offline-first WBBSE Class 10 study planner with a local-AI tutor, practice, revision and a focus timer."
 }

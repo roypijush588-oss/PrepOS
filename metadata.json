@@ -1,6 +1,8 @@
 {
-  "name": "Madhyamik Focus — Class 10 Study Planner",
-  "description": "A personal WBBSE Madhyamik 2027 study planner with exam routine, focus timer and offline progress tracking.",
+  "name": "PrepOS — Offline AI Study Companion",
+  "description": "PrepOS combines the Madhyamik Focus planner, Pro learning tools and on-device AI study assistance for WBBSE Class 10.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

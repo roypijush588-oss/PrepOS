@@ -1,4 +1,4 @@
-import type { AppState, PlannedTask, StudyWindow, Subject, Chapter } from '../types';
+import type { AppState, PlannedTask, StudyLog, StudyWindow, Subject, Chapter } from '../types';
 
 const toMinutes = (time: string): number => {
   const match = time.match(/^(\d{2}):(\d{2})$/);
@@ -171,6 +171,21 @@ export function todayKey(date = new Date()): string { return dateKey(date); }
 
 export function minutesAvailableToday(windows: StudyWindow[], date = new Date()): number {
   return eligibleWindows(windows, date).reduce((total, window) => total + Math.max(0, toMinutes(window.end) - toMinutes(window.start)), 0);
+}
+
+export function getStudyStreak(logs: StudyLog[], now = new Date()): number {
+  const studied = new Set(logs.filter((log) => log.minutes > 0 && /^\d{4}-\d{2}-\d{2}$/.test(log.date)).map((log) => log.date));
+  if (!studied.size) return 0;
+  const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  // Today not studied yet should not break a streak the student is keeping alive.
+  const studiedToday = studied.has(dateKey(cursor));
+  if (!studiedToday) cursor.setDate(cursor.getDate() - 1);
+  let streak = 0;
+  while (studied.has(dateKey(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
 }
 
 export function daysUntil(dateString: string): number | null {

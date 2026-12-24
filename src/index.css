@@ -1995,7 +1995,7 @@ a {
     bottom: 0;
     left: 0;
     right: 0;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     padding: 8px calc(6px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(6px + var(--safe-left));
     background: rgba(7, 15, 28, 0.96);
     border-top: 1px solid var(--line);
@@ -2012,7 +2012,9 @@ a {
     justify-items: center;
     gap: 3px;
     font-size: 9px;
-    padding: 4px;
+    padding: 4px 2px;
+    line-height: 1.15;
+    white-space: nowrap;
   }
   .mobile-nav button span:first-child {
     font-size: 17px;
