@@ -140,6 +140,157 @@ async function readLegacyLocalStorage(): Promise<{ planX: unknown; pro: unknown 
   return { planX, pro };
 }
 
+const FALLBACK_KEY = 'prepos-state-fallback';
+
+interface StoredEnvelope {
+  id?: string;
+  version?: number;
+  data: AppState;
+  updatedAt?: string;
+  updatedAtMs: number;
+}
+
+function parseTimestampMs(value: unknown): number {
+  if (typeof value !== 'string' || !value.trim()) return 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function isValidAppState(value: unknown): value is AppState {
+  const rec = asRecord(value);
+  if (!rec) return false;
+  return Boolean(asRecord(rec.profile) && Array.isArray(rec.subjects));
+}
+
+function hydrateAppState(raw: AppState): AppState {
+  const defaults = cloneInitial();
+  return {
+    ...defaults,
+    ...raw,
+    profile: { ...defaults.profile, ...raw.profile },
+    subjects: Array.isArray(raw.subjects) ? raw.subjects : defaults.subjects,
+    tasks: Array.isArray(raw.tasks) ? raw.tasks : [],
+    logs: Array.isArray(raw.logs) ? raw.logs : [],
+    revisionEvents: Array.isArray(raw.revisionEvents) ? raw.revisionEvents : [],
+    quizzes: Array.isArray(raw.quizzes) ? raw.quizzes : [],
+    attempts: Array.isArray(raw.attempts) ? raw.attempts : [],
+    chat: Array.isArray(raw.chat) ? raw.chat : [],
+    proLibrary: asRecord(raw.proLibrary)
+      ? {
+          notes: Array.isArray(raw.proLibrary.notes) ? raw.proLibrary.notes : [],
+          flashcardSets: Array.isArray(raw.proLibrary.flashcardSets) ? raw.proLibrary.flashcardSets : [],
+          quizSets: Array.isArray(raw.proLibrary.quizSets) ? raw.proLibrary.quizSets : [],
+          ...(raw.proLibrary.importedAt ? { importedAt: raw.proLibrary.importedAt } : {}),
+        }
+      : defaults.proLibrary,
+    legacyImport: asRecord(raw.legacyImport) ? raw.legacyImport : {},
+  };
+}
+
+function readFallbackState(): StoredEnvelope | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const rawText = localStorage.getItem(FALLBACK_KEY);
+    if (!rawText) return null;
+    const parsed: unknown = JSON.parse(rawText);
+    const root = asRecord(parsed);
+    if (!root) return null;
+
+    // Support both timestamped envelope ({ version, updatedAt, data }) and legacy raw AppState.
+    if (isValidAppState(root.data)) {
+      const updatedAt = typeof root.updatedAt === 'string' ? root.updatedAt : undefined;
+      return {
+        data: hydrateAppState(root.data),
+        updatedAt,
+        updatedAtMs: parseTimestampMs(updatedAt),
+      };
+    }
+
+    if (isValidAppState(root)) {
+      const updatedAt = typeof root.updatedAt === 'string' ? root.updatedAt : undefined;
+      return {
+        data: hydrateAppState(root),
+        updatedAt,
+        updatedAtMs: parseTimestampMs(updatedAt),
+      };
+    }
+
+    return null;
+  } catch {
+    // Keep invalid data untouched rather than silently discarding user data.
+    return null;
+  }
+}
+
+function writeFallbackState(data: AppState, updatedAt: string): void {
+  if (typeof localStorage === 'undefined') {
+    throw new Error('Device storage is unavailable. Export a backup before continuing.');
+  }
+  try {
+    localStorage.setItem(FALLBACK_KEY, JSON.stringify({ version: 2, updatedAt, data }));
+  } catch {
+    throw new Error('Device storage is unavailable. Export a backup before continuing.');
+  }
+}
+
+function clearFallbackIfNotNewer(savedUpdatedAtMs: number): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const existing = readFallbackState();
+    if (!existing) return;
+    if (existing.updatedAtMs <= savedUpdatedAtMs) {
+      localStorage.removeItem(FALLBACK_KEY);
+    }
+  } catch {
+    // Ignore storage cleanup errors after a successful IndexedDB save.
+  }
+}
+
+async function readIndexedDbState(): Promise<{ available: boolean; record: StoredEnvelope | null }> {
+  if (typeof indexedDB === 'undefined') return { available: false, record: null };
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openDb();
+    const raw = await new Promise<unknown>((resolve, reject) => {
+      const request = db!.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(RECORD_ID);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const rec = asRecord(raw);
+    if (rec && isValidAppState(rec.data)) {
+      const updatedAt = typeof rec.updatedAt === 'string' ? rec.updatedAt : undefined;
+      return {
+        available: true,
+        record: {
+          data: hydrateAppState(rec.data),
+          updatedAt,
+          updatedAtMs: parseTimestampMs(updatedAt),
+        },
+      };
+    }
+    return { available: true, record: null };
+  } catch {
+    return { available: false, record: null };
+  } finally {
+    try { db?.close(); } catch { /* no-op */ }
+  }
+}
+
+async function writeIndexedDbState(data: AppState, updatedAt: string): Promise<void> {
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put({ id: RECORD_ID, data, updatedAt });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Could not save PrepOS data.'));
+      tx.onabort = () => reject(tx.error ?? new Error('PrepOS save was cancelled.'));
+    });
+  } finally {
+    try { db.close(); } catch { /* no-op */ }
+  }
+}
+
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -153,17 +304,45 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 export async function loadAppState(legacyPlanXState?: unknown): Promise<AppState> {
-  if (typeof indexedDB !== 'undefined') {
-    try {
-      const db = await openDb();
-      const record = await new Promise<{ data: AppState } | undefined>((resolve, reject) => {
-        const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(RECORD_ID);
-        request.onsuccess = () => resolve(request.result as { data: AppState } | undefined);
-        request.onerror = () => reject(request.error);
-      });
-      db.close();
-      if (record?.data) return { ...cloneInitial(), ...record.data, profile: { ...cloneInitial().profile, ...record.data.profile } };
-    } catch { /* fall through to safe migration/defaults */ }
+  const [{ available: idbAvailable, record: idbRecord }, fallbackRecord] = await Promise.all([
+    readIndexedDbState(),
+    Promise.resolve(readFallbackState()),
+  ]);
+
+  if (idbRecord && fallbackRecord) {
+    // Compare timestamps so an older snapshot never overwrites a newer one.
+    if (fallbackRecord.updatedAtMs > idbRecord.updatedAtMs) {
+      if (idbAvailable) {
+        const syncTimestamp = fallbackRecord.updatedAt ?? new Date(fallbackRecord.updatedAtMs || Date.now()).toISOString();
+        try {
+          await writeIndexedDbState(fallbackRecord.data, syncTimestamp);
+          clearFallbackIfNotNewer(parseTimestampMs(syncTimestamp));
+        } catch {
+          // Keep fallback intact if IndexedDB sync fails.
+        }
+      }
+      return fallbackRecord.data;
+    }
+    // IndexedDB is equally new or newer — remove the stale fallback copy.
+    clearFallbackIfNotNewer(idbRecord.updatedAtMs || Date.now());
+    return idbRecord.data;
+  }
+
+  if (fallbackRecord) {
+    if (idbAvailable) {
+      const syncTimestamp = fallbackRecord.updatedAt ?? new Date().toISOString();
+      try {
+        await writeIndexedDbState(fallbackRecord.data, syncTimestamp);
+        clearFallbackIfNotNewer(parseTimestampMs(syncTimestamp));
+      } catch {
+        // Keep fallback intact until IndexedDB accepts writes again.
+      }
+    }
+    return fallbackRecord.data;
+  }
+
+  if (idbRecord) {
+    return idbRecord.data;
   }
 
   let migrated = cloneInitial();
@@ -171,24 +350,26 @@ export async function loadAppState(legacyPlanXState?: unknown): Promise<AppState
   const planX = legacyPlanXState ?? await readPlanXIndexedDB() ?? local.planX;
   if (planX) migrated = mergePlanXState(migrated, asRecord(planX)?.data ?? planX);
   if (local.pro) migrated = mergeProState(migrated, local.pro);
-  if (typeof indexedDB !== 'undefined') await saveAppState(migrated).catch(() => undefined);
+  await saveAppState(migrated).catch(() => undefined);
   return migrated;
 }
 
 export async function saveAppState(data: AppState): Promise<void> {
+  const updatedAt = new Date().toISOString();
+  const updatedAtMs = parseTimestampMs(updatedAt);
+
   if (typeof indexedDB === 'undefined') {
-    try { localStorage.setItem('prepos-state-fallback', JSON.stringify(data)); } catch { throw new Error('Device storage is unavailable. Export a backup before continuing.'); }
+    writeFallbackState(data, updatedAt);
     return;
   }
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put({ id: RECORD_ID, data, updatedAt: new Date().toISOString() });
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Could not save PrepOS data.'));
-    tx.onabort = () => reject(tx.error ?? new Error('PrepOS save was cancelled.'));
-  });
-  db.close();
+
+  try {
+    await writeIndexedDbState(data, updatedAt);
+    clearFallbackIfNotNewer(updatedAtMs);
+  } catch {
+    // IndexedDB write failed — preserve the latest state in LocalStorage fallback.
+    writeFallbackState(data, updatedAt);
+  }
 }
 
 export async function exportBackup(data: AppState): Promise<void> {
@@ -202,9 +383,8 @@ export async function exportBackup(data: AppState): Promise<void> {
 export async function importBackup(file: File): Promise<AppState> {
   const parsed: unknown = JSON.parse(await file.text());
   const root = asRecord(parsed); if (!root) throw new Error('This file is not a valid JSON backup.');
-  if (root.data && asRecord(root.data)?.profile && Array.isArray(asRecord(root.data)?.subjects)) {
-    const raw = root.data as AppState;
-    const data: AppState = { ...cloneInitial(), ...raw, profile: { ...cloneInitial().profile, ...raw.profile }, subjects: raw.subjects, tasks: Array.isArray(raw.tasks) ? raw.tasks : [], logs: Array.isArray(raw.logs) ? raw.logs : [], revisionEvents: Array.isArray(raw.revisionEvents) ? raw.revisionEvents : [], quizzes: Array.isArray(raw.quizzes) ? raw.quizzes : [], attempts: Array.isArray(raw.attempts) ? raw.attempts : [], chat: Array.isArray(raw.chat) ? raw.chat : [], proLibrary: raw.proLibrary ?? cloneInitial().proLibrary, legacyImport: raw.legacyImport ?? {} };
+  if (isValidAppState(root.data)) {
+    const data = hydrateAppState(root.data);
     await saveAppState(data); return data;
   }
   let data = cloneInitial();

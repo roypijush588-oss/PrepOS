@@ -13,6 +13,7 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
@@ -244,6 +245,8 @@ class GemmaRuntimePlugin : Plugin() {
     fun generate(call: PluginCall) {
         val prompt = call.getString("prompt")?.trim().orEmpty()
         val systemInstruction = call.getString("systemInstruction")?.trim().orEmpty()
+        val requestedMaxTokens = call.getInt("maxTokens") ?: 700
+        val safeMaxTokens = requestedMaxTokens.coerceIn(64, 2400)
         if (prompt.isBlank()) {
             call.reject("prompt is required.")
             return
@@ -263,8 +266,15 @@ class GemmaRuntimePlugin : Plugin() {
                     }
                     append(prompt)
                 }
-                val response = activeConversation.sendMessage(fullPrompt)
-                call.resolve(JSObject().put("text", response.text))
+                val response = activeConversation.sendMessage(
+                    text = fullPrompt,
+                    maxOutputToken = safeMaxTokens
+                )
+                val responseText = response.contents.contents
+                    .filterIsInstance<Content.Text>()
+                    .joinToString(separator = "") { it.text }
+                    .ifBlank { response.toString() }
+                call.resolve(JSObject().put("text", responseText))
             } catch (error: Throwable) {
                 call.reject(error.message ?: "Local generation failed.", error)
             }

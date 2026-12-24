@@ -317,7 +317,7 @@ export default function PrepOSWorkspace({ legacyState, onExitToMadhyamikFocus }:
       <main className="main-content">
         <header className="topbar">
           <div className="topbar-left"><button className="icon-button menu-trigger" onClick={() => setMobileMenuOpen(true)} aria-label="Open menu"><Menu size={20} /></button><div><div className="breadcrumb">Workspace <ChevronRight size={13} /> <strong>{navItems.find((item) => item.id === page)?.label ?? 'Settings'}</strong></div><div className="topbar-date">{todayLabel}</div></div></div>
-          <div className="topbar-actions"><div className={`ai-status ${modelStatus.loaded ? 'ready' : ''}`}><span className="status-light" />{modelStatus.loaded ? 'Gemma ready' : 'AI not connected'}</div>{onExitToMadhyamikFocus && <button className="button button-ghost compact-exit-btn" onClick={onExitToMadhyamikFocus}>Plan-X</button>}<button className="icon-button" onClick={() => setPage('settings')} aria-label="Settings"><Settings size={18} /></button></div>
+          <div className="topbar-actions"><div className={`ai-status ${modelStatus.loaded ? 'ready' : ''}`}><span className="status-light" />{modelStatus.loaded ? 'Gemma ready' : 'AI not connected'}</div><button className="icon-button" onClick={() => setPage('settings')} aria-label="Settings"><Settings size={18} /></button></div>
         </header>
 
         {page === 'dashboard' && <Dashboard state={state} tasks={todayTasks} modelStatus={modelStatus} completedToday={completedToday} minutesPlanned={minutesPlanned} minutesCompleted={minutesCompleted} completedChapters={completedChapters} totalChapters={totalChapters} onCreatePlan={createPlan} onCompleteTask={completeTask} onGo={setPage} onEditProfile={() => setShowProfile(true)} />}
